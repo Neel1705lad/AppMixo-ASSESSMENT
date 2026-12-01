@@ -1,5 +1,7 @@
 """Unit tests for HTML content extraction, cleaning, and code preservation."""
 
+from bs4 import BeautifulSoup
+
 from k8s_docs_qa.ingestion.parser import K8sDocParser
 from k8s_docs_qa.models.document_model import ElementType
 
@@ -33,11 +35,39 @@ def test_parser_preserves_code_indentation_exactly(test_settings, sample_code_ht
     ]
     assert len(code_elements) >= 1
 
+    expected_code = [
+        pre.get_text()
+        for pre in BeautifulSoup(sample_code_html, "lxml").select(".td-content pre")
+    ]
+    assert [element.content for element in code_elements] == expected_code
+
     yaml_block = code_elements[0].content
     assert "apiVersion: v1" in yaml_block
     assert "  selector:" in yaml_block
     assert "    app.kubernetes.io/name: MyApp" in yaml_block
     assert "    - protocol: TCP" in yaml_block
+
+
+def test_parser_preserves_code_boundary_whitespace(test_settings):
+    parser = K8sDocParser(test_settings)
+    html = (
+        "<div class='td-content'><h1>Example</h1>"
+        "<pre><code>\n\n  echo hello\n\n</code></pre></div>"
+    )
+
+    doc = parser.parse_html(
+        html,
+        url="https://example.test/docs/example/",
+        normalized_url="https://example.test/docs/example/",
+    )
+    code = next(
+        element.content
+        for section in doc.sections
+        for element in section.elements
+        if element.element_type == ElementType.CODE_BLOCK
+    )
+
+    assert code == "\n\n  echo hello\n\n"
 
 
 def test_parser_preserves_tables(test_settings, sample_table_html):

@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 class K8sDocParser:
     """Parses scraped Kubernetes HTML docs into structured sections and elements."""
 
-    PARSER_VERSION = "1.0.0"
+    PARSER_VERSION = "1.1.0"
 
     PRIMARY_SELECTOR = "div.td-content"
     FALLBACK_SELECTORS = ["main", "article", "body"]
@@ -105,10 +105,7 @@ class K8sDocParser:
                     if elem.name in ("ol", "ul"):
                         nested_blocks.extend(self._extract_list_items(elem, indent=indent + 1))
                     elif elem.name == "pre":
-                        # Code block inside list item
-                        code = clean_code(elem.get_text())
-                        code_lines = [f"{'  ' * (indent + 1)}{line}" for line in code.splitlines()]
-                        nested_blocks.append("\n".join(code_lines))
+                        continue
                     else:
                         direct_text.append(elem.get_text())
 
@@ -216,7 +213,7 @@ class K8sDocParser:
             if child.name == "pre":
                 raw_code = child.get_text()
                 preserved_code = clean_code(raw_code)
-                if preserved_code:
+                if preserved_code.strip():
                     lang = self._detect_code_language(child)
                     current_section.elements.append(
                         ParsedElement(

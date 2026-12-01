@@ -23,22 +23,8 @@ def clean_prose(text: str) -> str:
 
 
 def clean_code(code_text: str) -> str:
-    """
-    Clean code text preserving all internal indentation, tabs, and meaningful blank lines.
-    Only strips leading and trailing empty lines.
-    """
-    lines = code_text.splitlines()
-    # Strip empty lines from start
-    start = 0
-    while start < len(lines) and not lines[start].strip():
-        start += 1
-
-    # Strip empty lines from end
-    end = len(lines)
-    while end > start and not lines[end - 1].strip():
-        end -= 1
-
-    return "\n".join(lines[start:end])
+    """Return code text unchanged so source whitespace and boundary newlines survive."""
+    return code_text
 
 
 def split_into_sentences(text: str) -> List[str]:
