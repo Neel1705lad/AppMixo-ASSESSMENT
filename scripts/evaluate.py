@@ -23,6 +23,19 @@ from k8s_docs_qa.utils.url_utils import normalize_url
 logger = logging.getLogger(__name__)
 
 
+def resolve_dataset_path(dataset_path: str | Path, working_directory: Path | None = None) -> Path:
+    """Resolve relative dataset paths from the current directory or project root."""
+    path = Path(dataset_path)
+    if path.is_absolute():
+        return path
+
+    cwd_path = (working_directory or Path.cwd()) / path
+    if cwd_path.exists():
+        return cwd_path
+
+    return project_root / path
+
+
 @dataclass
 class EvalCase:
     question: str
@@ -277,7 +290,7 @@ def main() -> None:
 
     settings = get_settings()
     setup_logging(log_level="WARNING")
-    dataset_path = Path(args.dataset)
+    dataset_path = resolve_dataset_path(args.dataset)
     cases = load_dataset(dataset_path)
 
     retriever = DocumentRetriever(settings=settings)

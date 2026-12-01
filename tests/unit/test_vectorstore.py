@@ -4,13 +4,16 @@ import pytest
 from langchain_core.documents import Document
 
 from k8s_docs_qa.core.exceptions import StoreError
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_pinecone_store_initialization(fake_vector_store):
     assert fake_vector_store.count() == 0
     assert fake_vector_store.list_indexed_urls() == []
 
 
+@print_test_status
 def test_pinecone_store_upsert_and_count(fake_vector_store):
     chunks = [
         Document(
@@ -51,6 +54,7 @@ def test_pinecone_store_upsert_and_count(fake_vector_store):
     assert fake_vector_store.count() == 2
 
 
+@print_test_status
 def test_pinecone_store_replaces_obsolete_chunks(fake_vector_store):
     # Initial 2 chunks
     initial_chunks = [
@@ -80,6 +84,7 @@ def test_pinecone_store_replaces_obsolete_chunks(fake_vector_store):
     assert fake_vector_store.get_page_fingerprint("page001") == "fp_v2"
 
 
+@print_test_status
 def test_similarity_search_returns_cosine_score(fake_vector_store):
     chunk = Document(
         page_content="Deployments manage Pods declaratively.",
@@ -93,6 +98,7 @@ def test_similarity_search_returns_cosine_score(fake_vector_store):
     assert 0.0 <= score <= 1.0
 
 
+@print_test_status
 def test_store_rejects_an_existing_index_with_wrong_dimension(fake_vector_store):
     fake_vector_store._client.indexes.create(
         name=fake_vector_store.settings.pinecone_index_name,
@@ -111,6 +117,7 @@ def test_store_rejects_an_existing_index_with_wrong_dimension(fake_vector_store)
         fake_vector_store.count()
 
 
+@print_test_status
 def test_empty_remote_namespace_does_not_skip_local_manifest_page(fake_vector_store):
     chunk = Document(
         page_content="Pods run containers.",

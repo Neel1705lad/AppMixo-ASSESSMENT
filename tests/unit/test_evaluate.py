@@ -8,9 +8,9 @@ from langchain_core.documents import Document
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 
-from evaluate import EvalCase, evaluate_end_to_end, load_dataset
+from evaluate import EvalCase, evaluate_end_to_end, load_dataset, project_root, resolve_dataset_path
 from k8s_docs_qa.models.response_model import AskResponse, SourceResponse
-
+from tests.unit.status import print_test_status
 
 POD_URL = "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/"
 DEPLOYMENT_URL = (
@@ -82,6 +82,7 @@ class FakeEvaluationRAG:
         return responses[question]
 
 
+@print_test_status
 def test_dataset_has_expected_scope_counts():
     dataset = load_dataset(Path("eval/questions.jsonl"))
     assert len(dataset) == 32
@@ -89,6 +90,18 @@ def test_dataset_has_expected_scope_counts():
     assert sum(not case.in_scope for case in dataset) == 10
 
 
+@print_test_status
+def test_default_dataset_resolves_when_run_from_scripts_directory():
+    dataset_path = resolve_dataset_path(
+        "eval/questions.jsonl",
+        working_directory=project_root / "scripts",
+    )
+
+    assert dataset_path == project_root / "eval" / "questions.jsonl"
+    assert dataset_path.is_file()
+
+
+@print_test_status
 def test_end_to_end_metrics_count_refusals_answers_and_failures():
     cases = [
         EvalCase(

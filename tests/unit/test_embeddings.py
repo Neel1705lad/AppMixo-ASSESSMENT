@@ -8,8 +8,10 @@ import pytest
 
 from k8s_docs_qa.core.exceptions import EmbeddingError
 from k8s_docs_qa.embeddings.google_embedding_service import GoogleEmbeddingService
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_embeddings_use_document_format_and_query_method(test_settings):
     client = MagicMock(
         embed_documents=MagicMock(return_value=[[0.1] * 3072]),
@@ -29,6 +31,7 @@ def test_embeddings_use_document_format_and_query_method(test_settings):
     assert client.embed_query.call_args.args[0] == "What is a Pod?"
 
 
+@print_test_status
 def test_embeddings_reject_a_wrong_dimension(test_settings):
     client = MagicMock(embed_query=MagicMock(return_value=[0.1, 0.2]))
     embeddings = GoogleEmbeddingService(settings=test_settings, client=client)
@@ -37,6 +40,7 @@ def test_embeddings_reject_a_wrong_dimension(test_settings):
         embeddings.embed_query("What is a Pod?")
 
 
+@print_test_status
 def test_embeddings_configure_langchain_model_and_task_types(test_settings, monkeypatch):
     instances = []
 
@@ -69,6 +73,7 @@ def test_embeddings_configure_langchain_model_and_task_types(test_settings, monk
     )
 
 
+@print_test_status
 def test_embeddings_reject_empty_query(test_settings):
     embeddings = GoogleEmbeddingService(settings=test_settings, client=object())
 

@@ -3,8 +3,10 @@
 from unittest.mock import MagicMock, patch
 
 from k8s_docs_qa.ingestion.scraper import PageMetadata, ScrapeReport, Scraper
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_scraper_cache_hit_avoids_network(test_settings):
     scraper = Scraper(test_settings)
     url = "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/"
@@ -23,6 +25,7 @@ def test_scraper_cache_hit_avoids_network(test_settings):
             mock_get.assert_not_called()
 
 
+@print_test_status
 def test_scraper_caches_404_responses(test_settings):
     scraper = Scraper(test_settings)
     broken_url = "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/does-not-exist/"
@@ -37,6 +40,7 @@ def test_scraper_caches_404_responses(test_settings):
             assert result.status_code == 404
 
 
+@print_test_status
 def test_scraper_respects_robots_disallow(test_settings):
     scraper = Scraper(test_settings)
     url = "https://example.com/disallowed/"
@@ -46,6 +50,7 @@ def test_scraper_respects_robots_disallow(test_settings):
         assert result is None
 
 
+@print_test_status
 def test_scraper_fails_closed_after_robots_fetch_error(test_settings):
     scraper = Scraper(test_settings)
     report = ScrapeReport()
@@ -59,6 +64,7 @@ def test_scraper_fails_closed_after_robots_fetch_error(test_settings):
     assert report.robots_checks == 1
 
 
+@print_test_status
 def test_scraper_conditional_refresh_304(test_settings):
     scraper = Scraper(test_settings)
     url = "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/"

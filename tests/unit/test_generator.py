@@ -8,8 +8,10 @@ from k8s_docs_qa.models.response_model import LLMAnswer
 from k8s_docs_qa.rag.generator import GroqGenerator
 from k8s_docs_qa.rag.retriever import NumberedExcerpt
 from tests.conftest import FakeStructuredGroqLLM
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_generator_successful_grounded_answer(test_settings):
     fake_llm = FakeStructuredGroqLLM(
         canned_answer=LLMAnswer(
@@ -32,6 +34,7 @@ def test_generator_successful_grounded_answer(test_settings):
     assert ans.used == [1]
 
 
+@print_test_status
 def test_generator_unanswerable_refusal(test_settings):
     fake_llm = FakeStructuredGroqLLM(
         canned_answer=LLMAnswer(
@@ -53,6 +56,7 @@ def test_generator_unanswerable_refusal(test_settings):
     assert ans.used == []
 
 
+@print_test_status
 def test_generator_no_excerpts_returns_unanswerable(test_settings):
     generator = GroqGenerator(settings=test_settings)
     ans = generator.generate_answer("Any question", [])

@@ -4,8 +4,10 @@ from bs4 import BeautifulSoup
 
 from k8s_docs_qa.ingestion.parser import K8sDocParser
 from k8s_docs_qa.models.document_model import ElementType
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_parser_strips_nav_and_footer(test_settings, sample_k8s_html):
     parser = K8sDocParser(test_settings)
     doc = parser.parse_html(
@@ -21,6 +23,7 @@ def test_parser_strips_nav_and_footer(test_settings, sample_k8s_html):
     assert "Was this page helpful?" not in all_text  # Feedback widget removed
 
 
+@print_test_status
 def test_parser_preserves_code_indentation_exactly(test_settings, sample_code_html):
     parser = K8sDocParser(test_settings)
     doc = parser.parse_html(
@@ -48,6 +51,7 @@ def test_parser_preserves_code_indentation_exactly(test_settings, sample_code_ht
     assert "    - protocol: TCP" in yaml_block
 
 
+@print_test_status
 def test_parser_preserves_code_boundary_whitespace(test_settings):
     parser = K8sDocParser(test_settings)
     html = (
@@ -70,6 +74,7 @@ def test_parser_preserves_code_boundary_whitespace(test_settings):
     assert code == "\n\n  echo hello\n\n"
 
 
+@print_test_status
 def test_parser_preserves_tables(test_settings, sample_table_html):
     parser = K8sDocParser(test_settings)
     doc = parser.parse_html(

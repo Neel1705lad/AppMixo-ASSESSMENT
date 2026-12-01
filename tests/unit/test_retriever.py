@@ -4,8 +4,10 @@ import pytest
 from langchain_core.documents import Document
 
 from k8s_docs_qa.rag.retriever import DocumentRetriever
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_retriever_filters_below_min_score(test_settings, fake_vector_store):
     retriever = DocumentRetriever(vector_store=fake_vector_store, settings=test_settings)
 

@@ -9,8 +9,10 @@ from k8s_docs_qa.rag.generator import GroqGenerator
 from k8s_docs_qa.rag.rag_service import RAGService
 from k8s_docs_qa.rag.retriever import DocumentRetriever
 from tests.conftest import FakeStructuredGroqLLM
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_rag_service_empty_index_raises_error(test_settings, fake_vector_store):
     retriever = DocumentRetriever(vector_store=fake_vector_store, settings=test_settings)
     rag_service = RAGService(settings=test_settings, retriever=retriever)
@@ -19,6 +21,7 @@ def test_rag_service_empty_index_raises_error(test_settings, fake_vector_store):
         rag_service.answer_question("What is a Pod?")
 
 
+@print_test_status
 def test_rag_service_no_relevant_chunks_refusal(test_settings, fake_vector_store):
     chunk = Document(
         page_content="ConfigMaps store configuration data.",
@@ -36,6 +39,7 @@ def test_rag_service_no_relevant_chunks_refusal(test_settings, fake_vector_store
     assert resp.sources == []
 
 
+@print_test_status
 def test_rag_service_llm_unanswerable_refusal(test_settings, fake_vector_store):
     chunk = Document(
         page_content="Deployments manage pods.",
@@ -56,6 +60,7 @@ def test_rag_service_llm_unanswerable_refusal(test_settings, fake_vector_store):
     assert resp.refusal_reason == "no_relevant_content"
 
 
+@print_test_status
 def test_rag_service_invalid_excerpt_ids_refusal(test_settings, fake_vector_store):
     chunk = Document(
         page_content="Pods are units of execution.",
@@ -78,6 +83,7 @@ def test_rag_service_invalid_excerpt_ids_refusal(test_settings, fake_vector_stor
     assert resp.sources == []
 
 
+@print_test_status
 def test_rag_service_builds_sources_strictly_from_metadata(test_settings, fake_vector_store):
     chunk = Document(
         page_content="Pods run containers.",
@@ -113,6 +119,7 @@ def test_rag_service_builds_sources_strictly_from_metadata(test_settings, fake_v
     assert src.section == "Pods > Overview"
 
 
+@print_test_status
 def test_rag_service_deduplicates_same_page_and_section(test_settings, fake_vector_store):
     url = "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/"
     chunks = [
@@ -160,6 +167,7 @@ def test_rag_service_deduplicates_same_page_and_section(test_settings, fake_vect
     assert response.sources[0].score >= 0.0
 
 
+@print_test_status
 def test_rag_service_refuses_when_cited_chunk_has_incomplete_source_metadata(
     test_settings,
     fake_vector_store,

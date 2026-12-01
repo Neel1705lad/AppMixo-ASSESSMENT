@@ -2,8 +2,10 @@
 
 from k8s_docs_qa.ingestion.chunker import StructureAwareChunker
 from k8s_docs_qa.ingestion.parser import K8sDocParser
+from tests.unit.status import print_test_status
 
 
+@print_test_status
 def test_chunker_attaches_all_required_metadata(test_settings, sample_k8s_html):
     parser = K8sDocParser(test_settings)
     doc = parser.parse_html(
@@ -28,6 +30,7 @@ def test_chunker_attaches_all_required_metadata(test_settings, sample_k8s_html):
         assert "Section: " in chunk.page_content
 
 
+@print_test_status
 def test_chunker_keeps_code_blocks_atomic(test_settings, sample_code_html):
     parser = K8sDocParser(test_settings)
     doc = parser.parse_html(
