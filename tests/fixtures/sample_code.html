@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html>
+<head><title>Defining a Service | Kubernetes</title></head>
+<body>
+    <div class="td-content">
+        <h1>Defining a Service</h1>
+        <p>A Service in Kubernetes is a REST object, similar to a Pod.</p>
+        
+        <h2>Example Manifest</h2>
+        <pre class="language-yaml"><code>apiVersion: v1
+kind: Service
+metadata:
+  name: my-service
+spec:
+  selector:
+    app.kubernetes.io/name: MyApp
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 9376</code></pre>
+
+        <h2>List with Nested Code</h2>
+        <ul>
+            <li>First list item description</li>
+            <li>
+                Run this command to check services:
+                <pre class="language-bash"><code>kubectl get svc my-service -o wide</code></pre>
+            </li>
+            <li>Third item after code example</li>
+        </ul>
+    </div>
+</body>
+</html>

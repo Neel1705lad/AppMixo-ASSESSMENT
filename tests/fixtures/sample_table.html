@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head><title>Service Types | Kubernetes</title></head>
+<body>
+    <div class="td-content">
+        <h1>Publishing Services (ServiceTypes)</h1>
+        <p>Kubernetes ServiceTypes allow you to specify what kind of Service you want.</p>
+        
+        <h2>Available Types</h2>
+        <table>
+            <thead>
+                <tr>
+                    <th>Type</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td>ClusterIP</td>
+                    <td>Exposes the Service on a cluster-internal IP. This is the default ServiceType.</td>
+                </tr>
+                <tr>
+                    <td>NodePort</td>
+                    <td>Exposes the Service on each Node's IP at a static port.</td>
+                </tr>
+                <tr>
+                    <td>LoadBalancer</td>
+                    <td>Exposes the Service externally using a cloud provider's load balancer.</td>
+                </tr>
+            </tbody>
+        </table>
+    </div>
+</body>
+</html>

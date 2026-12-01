@@ -1,0 +1,1 @@
+"""Google Gemini embedding service."""
