@@ -8,6 +8,13 @@ LLM will never produce an unsupported statement.
 Built with **FastAPI**, **LangChain Google Gemini Embedding 2**, **Pinecone**, and **LangChain Groq**
 using the configured model `qwen/qwen3.8-27b`.
 
+## Demo Video
+
+[Watch the Swagger UI recording showing the RAG API output (MP4)](https://github.com/Neel1705lad/AppMixo-ASSESSMENT/blob/main/Kubernetes%20Documentation%20RAG%20-%20Swagger%20UI%20-%20Google%20Chrome%202026-12-01%2012-38-30.mp4)
+
+The video is stored with Git LFS. GitHub may offer it as a download rather than playing it inline
+in the README.
+
 ---
 
 ## 1. Project Overview & Problem Statement
