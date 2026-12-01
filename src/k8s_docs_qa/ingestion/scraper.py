@@ -79,12 +79,16 @@ class Scraper:
         self._last_request_time: Dict[str, float] = {}
         self._robots_parsers: Dict[str, Optional[urllib.robotparser.RobotFileParser]] = {}
         self._crawl_delays: Dict[str, float] = {}
+        self._robots_blocked_hosts: Set[str] = set()
 
     def _get_host(self, url: str) -> str:
         return urlparse(url).netloc.lower()
 
     def _check_robots_permission(self, url: str, report: ScrapeReport) -> bool:
         host = self._get_host(url)
+        if host in self._robots_blocked_hosts:
+            return False
+
         parsed = urlparse(url)
         scheme = parsed.scheme or "https"
         robots_url = f"{scheme}://{host}/robots.txt"
@@ -112,16 +116,16 @@ class Scraper:
                     logger.warning(
                         f"Robots.txt returned status {resp.status_code}; skipping host {host}"
                     )
-                    self._robots_parsers[host] = None
+                    self._robots_blocked_hosts.add(host)
                     return False
             except Exception as e:
                 logger.warning(f"Failed to fetch robots.txt for {host}: {e}")
-                self._robots_parsers[host] = None
+                self._robots_blocked_hosts.add(host)
                 return False
 
-        rp = self._robots_parsers.get(host)
-        if rp is not None:
-            can_fetch = rp.can_fetch(self.settings.user_agent, url)
+        cached_parser = self._robots_parsers.get(host)
+        if cached_parser is not None:
+            can_fetch = cached_parser.can_fetch(self.settings.user_agent, url)
             return bool(can_fetch)
         return True
 

@@ -1,10 +1,10 @@
 """FastAPI application entry point for the Kubernetes Documentation RAG service."""
 
 import logging
+import time
 import uuid
 
 from fastapi import FastAPI, Request, status
-from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
@@ -23,7 +23,7 @@ from k8s_docs_qa.models.error_model import ErrorDetail, ErrorResponse
 
 # Initialize logging
 settings = get_settings()
-setup_logging(log_level=settings.log_level)
+setup_logging(log_level=settings.log_level, structured=True)
 logger = logging.getLogger("main")
 
 # Build FastAPI app
@@ -44,95 +44,111 @@ def _get_request_id(request: Request) -> str:
     return getattr(request.state, "request_id", None) or str(uuid.uuid4())
 
 
-# Exception Handlers
-@app.exception_handler(RequestValidationError)
-async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    req_id = _get_request_id(request)
-    details = jsonable_encoder(exc.errors(), custom_encoder={ValueError: str})
-    # Format a readable error summary
-    error_msgs = [f"{err['loc'][-1]}: {err['msg']}" for err in details if 'loc' in err and 'msg' in err]
-    summary = "; ".join(error_msgs) if error_msgs else "Invalid request parameters."
+def _error_headers(request: Request, request_id: str) -> dict[str, str]:
+    headers = {"X-Request-ID": request_id}
+    started_at = getattr(request.state, "request_started_at", None)
+    if started_at is not None:
+        headers["X-Process-Time-Ms"] = str(round((time.perf_counter() - started_at) * 1000, 2))
+    return headers
 
+
+def _error_response(
+    request: Request,
+    status_code: int,
+    code: str,
+    message: str,
+    details: str | None = None,
+) -> JSONResponse:
+    request_id = _get_request_id(request)
     error_resp = ErrorResponse(
         error=ErrorDetail(
-            code="invalid_request",
-            message=summary,
-            request_id=req_id,
+            code=code,
+            message=message,
+            request_id=request_id,
             details=details,
         )
     )
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        content=error_resp.model_dump(),
+        status_code=status_code,
+        content=error_resp.model_dump(mode="json"),
+        headers=_error_headers(request, request_id),
+    )
+
+
+def _log_handled_exception(request: Request, exc: Exception, message: str) -> None:
+    logger.error(
+        message,
+        exc_info=(type(exc), exc, exc.__traceback__),
+        extra={
+            "request_id": _get_request_id(request),
+            "error_type": type(exc).__name__,
+        },
+    )
+
+
+# Exception Handlers
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+    messages = []
+    for error in exc.errors():
+        location = error.get("loc", ())
+        field_name = str(location[-1]) if location else "request"
+        messages.append(f"{field_name}: {error.get('msg', 'invalid value')}")
+    details = "; ".join(messages) or "The request body is invalid."
+    return _error_response(
+        request,
+        status_code=422,
+        code="INVALID_INPUT",
+        message="Invalid question or top_k parameter.",
+        details=details,
     )
 
 
 @app.exception_handler(IndexEmptyError)
 async def index_empty_handler(request: Request, exc: IndexEmptyError) -> JSONResponse:
-    req_id = _get_request_id(request)
-    error_resp = ErrorResponse(
-        error=ErrorDetail(
-            code="index_empty",
-            message=exc.message or "Vector store index is empty. Please run indexing.",
-            request_id=req_id,
-            details=exc.details,
-        )
+    logger.warning(
+        "Pinecone index contains no indexed documents",
+        extra={"request_id": _get_request_id(request), "error_type": type(exc).__name__},
     )
-    return JSONResponse(
+    return _error_response(
+        request,
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content=error_resp.model_dump(),
+        code="VECTOR_DATABASE_UNAVAILABLE",
+        message="Pinecone is unavailable or the index is not initialized.",
+        details="The configured Pinecone namespace has no indexed vectors. Run indexing first.",
     )
 
 
 @app.exception_handler(StoreError)
 async def store_error_handler(request: Request, exc: StoreError) -> JSONResponse:
-    req_id = _get_request_id(request)
-    error_resp = ErrorResponse(
-        error=ErrorDetail(
-            code="vector_store_unavailable",
-            message="The vector database service is temporarily unavailable.",
-            request_id=req_id,
-            details=str(exc) if settings.debug else None,
-        )
-    )
-    return JSONResponse(
+    _log_handled_exception(request, exc, "Pinecone request failed")
+    return _error_response(
+        request,
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        content=error_resp.model_dump(),
+        code="VECTOR_DATABASE_UNAVAILABLE",
+        message="Pinecone is unavailable or the index is not initialized.",
     )
 
 
 @app.exception_handler(LLMError)
 async def llm_error_handler(request: Request, exc: LLMError) -> JSONResponse:
-    req_id = _get_request_id(request)
-    error_resp = ErrorResponse(
-        error=ErrorDetail(
-            code="llm_unavailable",
-            message="The language model service is temporarily unavailable.",
-            request_id=req_id,
-            details=str(exc) if settings.debug else None,
-        )
-    )
-    return JSONResponse(
+    _log_handled_exception(request, exc, "Groq generation failed")
+    return _error_response(
+        request,
         status_code=status.HTTP_502_BAD_GATEWAY,
-        content=error_resp.model_dump(),
+        code="LLM_GENERATION_FAILED",
+        message="Unable to generate an answer from the language model.",
     )
 
 
 @app.exception_handler(Exception)
 async def generic_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    req_id = _get_request_id(request)
-    logger.error(f"Unhandled internal server error [request_id={req_id}]: {exc}", exc_info=True)
-    error_resp = ErrorResponse(
-        error=ErrorDetail(
-            code="internal_error",
-            message="An unexpected internal server error occurred.",
-            request_id=req_id,
-            details=None,  # Never expose stack traces
-        )
-    )
-    return JSONResponse(
+    _log_handled_exception(request, exc, "Unhandled request failure")
+    return _error_response(
+        request,
         status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-        content=error_resp.model_dump(),
+        code="INTERNAL_SERVER_ERROR",
+        message="An unexpected internal error occurred.",
     )
 
 

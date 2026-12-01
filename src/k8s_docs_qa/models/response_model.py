@@ -1,6 +1,5 @@
 """API and LLM response models."""
 
-from typing import List, Optional
 from pydantic import BaseModel, Field
 
 
@@ -14,28 +13,36 @@ class LLMAnswer(BaseModel):
         ...,
         description="The grounded answer derived exclusively from the provided excerpts, or refusal explanation"
     )
-    used: List[int] = Field(
+    used: list[int] = Field(
         default_factory=list,
         description="List of 1-based indices of the retrieved excerpts that directly supported the answer"
     )
 
 
-class SourceReference(BaseModel):
+class SourceResponse(BaseModel):
     """Verified source citation derived strictly from retrieved chunk metadata."""
-    url: str = Field(..., description="Canonical URL of the documentation page")
-    title: str = Field(..., description="Title of the documentation page")
-    section: str = Field(..., description="Section hierarchy path within the page")
-    anchor_url: str = Field(..., description="Direct deep-link URL with anchor fragment")
-    score: float = Field(..., description="Cosine similarity score (0.0 to 1.0)")
+    url: str = Field(..., description="URL of the source documentation page")
+    title: str = Field(..., description="Title stored with the retrieved documentation chunk")
+    section: str = Field(..., description="Section stored with the retrieved documentation chunk")
+    anchor_url: str = Field(..., description="Source section URL stored with the retrieved chunk")
+    score: float = Field(
+        ...,
+        description=(
+            "Raw Pinecone cosine-similarity score; this is not an answer-confidence probability."
+        ),
+    )
 
 
 class AskResponse(BaseModel):
     """Unified API response for /ask endpoint."""
     question: str
     refused: bool
-    answer: Optional[str] = None
-    refusal_reason: Optional[str] = None
-    sources: List[SourceReference] = Field(default_factory=list)
+    answer: str | None = None
+    refusal_reason: str | None = None
+    sources: list[SourceResponse] = Field(default_factory=list)
+
+
+SourceReference = SourceResponse
 
 
 class HealthResponse(BaseModel):

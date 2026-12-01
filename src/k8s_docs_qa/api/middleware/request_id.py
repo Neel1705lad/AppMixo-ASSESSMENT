@@ -15,10 +15,11 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     """Assigns or propagates X-Request-ID, tracks latency, and writes structured access logs."""
 
     async def dispatch(self, request: Request, call_next: Callable) -> Response:
-        req_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+        req_id = request.headers.get("X-Request-ID", "").strip() or str(uuid.uuid4())
         request.state.request_id = req_id
 
         start_time = time.perf_counter()
+        request.state.request_started_at = start_time
         response: Response = await call_next(request)
         duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
 

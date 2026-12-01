@@ -6,8 +6,9 @@ from dataclasses import dataclass, field
 import json
 import logging
 from pathlib import Path
+import re
 import sys
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 # Add src to pythonpath
 project_root = Path(__file__).resolve().parent.parent
@@ -41,10 +42,14 @@ class EvalMetrics:
     hit_at_1: float = 0.0
     hit_at_3: float = 0.0
     hit_at_5: float = 0.0
+    retrieval_accuracy: float = 0.0
     mrr: float = 0.0
     section_hit_rate: float = 0.0
 
     # Refusal
+    correctly_refused_out_of_scope_count: int = 0
+    incorrectly_refused_in_scope_count: int = 0
+    incorrectly_answered_out_of_scope_count: int = 0
     correct_refusal_rate: float = 0.0
     false_refusal_rate: float = 0.0
     out_of_scope_answer_rate: float = 0.0
@@ -53,6 +58,7 @@ class EvalMetrics:
     citation_precision: float = 0.0
     citation_coverage: float = 0.0
     unsupported_answer_rate: float = 0.0
+    answer_correctness_rate: float = 0.0
     fact_correctness_rate: float = 0.0
 
     failures: List[Dict[str, Any]] = field(default_factory=list)
@@ -78,6 +84,15 @@ def load_dataset(dataset_path: Path) -> List[EvalCase]:
             )
         )
     return cases
+
+
+def _fact_matches(answer: str, expected_fact: str) -> bool:
+    answer_tokens = set(re.findall(r"[a-z0-9]+", answer.lower()))
+    fact_tokens = set(re.findall(r"[a-z0-9]+", expected_fact.lower()))
+    if not fact_tokens:
+        return False
+    overlap = len(answer_tokens & fact_tokens) / len(fact_tokens)
+    return overlap >= 0.6
 
 
 def evaluate_retrieval(
@@ -137,6 +152,7 @@ def evaluate_retrieval(
     metrics.hit_at_1 = round(hit_1 / total_in, 4)
     metrics.hit_at_3 = round(hit_3 / total_in, 4)
     metrics.hit_at_5 = round(hit_5 / total_in, 4)
+    metrics.retrieval_accuracy = metrics.hit_at_5
     metrics.mrr = round(sum(reciprocal_ranks) / total_in, 4)
     metrics.section_hit_rate = round(section_hits / total_in, 4)
 
@@ -156,6 +172,7 @@ def evaluate_end_to_end(
     valid_citations = 0
     total_citations = 0
     correct_answers = 0
+    citation_covered_cases = 0
 
     for c in cases:
         try:
@@ -172,8 +189,10 @@ def evaluate_end_to_end(
         if not c.in_scope:
             if resp.refused:
                 correct_refusals += 1
+                metrics.correctly_refused_out_of_scope_count += 1
             else:
                 out_of_scope_answers += 1
+                metrics.incorrectly_answered_out_of_scope_count += 1
                 metrics.failures.append({
                     "type": "unwanted_out_of_scope_answer",
                     "question": c.question,
@@ -182,6 +201,7 @@ def evaluate_end_to_end(
         else:
             if resp.refused:
                 false_refusals += 1
+                metrics.incorrectly_refused_in_scope_count += 1
                 metrics.failures.append({
                     "type": "false_refusal",
                     "question": c.question,
@@ -189,16 +209,35 @@ def evaluate_end_to_end(
                 })
             else:
                 # Check citations
+                valid_case_citations = 0
                 for src in resp.sources:
                     total_citations += 1
                     if normalize_url(src.url) in c.expected_urls:
                         valid_citations += 1
+                        valid_case_citations += 1
+                if valid_case_citations:
+                    citation_covered_cases += 1
+                else:
+                    metrics.failures.append({
+                        "type": "missing_or_unexpected_citation",
+                        "question": c.question,
+                        "expected_urls": c.expected_urls,
+                    })
 
-                # Check facts in answer
                 ans_text = (resp.answer or "").lower()
-                matched_facts = sum(1 for f in c.expected_facts if any(w in ans_text for w in f.lower().split()[:3]))
-                if matched_facts >= max(1, len(c.expected_facts) // 2):
+                matched_facts = [
+                    fact for fact in c.expected_facts if _fact_matches(ans_text, fact)
+                ]
+                required_facts = max(1, (len(c.expected_facts) + 1) // 2)
+                if c.expected_facts and len(matched_facts) >= required_facts:
                     correct_answers += 1
+                else:
+                    metrics.failures.append({
+                        "type": "answer_facts_not_matched",
+                        "question": c.question,
+                        "expected_facts": c.expected_facts,
+                        "matched_facts": matched_facts,
+                    })
 
     out_count = metrics.out_of_scope_count or 1
     in_count = metrics.in_scope_count or 1
@@ -206,7 +245,10 @@ def evaluate_end_to_end(
     metrics.correct_refusal_rate = round(correct_refusals / out_count, 4)
     metrics.false_refusal_rate = round(false_refusals / in_count, 4)
     metrics.out_of_scope_answer_rate = round(out_of_scope_answers / out_count, 4)
+    metrics.unsupported_answer_rate = metrics.out_of_scope_answer_rate
     metrics.citation_precision = round(valid_citations / (total_citations or 1), 4)
+    metrics.citation_coverage = round(citation_covered_cases / in_count, 4)
+    metrics.answer_correctness_rate = round(correct_answers / in_count, 4)
     metrics.fact_correctness_rate = round(correct_answers / in_count, 4)
 
     return metrics
@@ -265,6 +307,7 @@ def main() -> None:
     print(f"  Hit@1:                 {metrics.hit_at_1 * 100:.1f}%")
     print(f"  Hit@3:                 {metrics.hit_at_3 * 100:.1f}%")
     print(f"  Hit@5:                 {metrics.hit_at_5 * 100:.1f}%")
+    print(f"  Retrieval Accuracy:    {metrics.retrieval_accuracy * 100:.1f}% (Hit@5)")
     print(f"  MRR:                   {metrics.mrr:.4f}")
     print(f"  Section Hit Rate:      {metrics.section_hit_rate * 100:.1f}%")
 
@@ -272,15 +315,29 @@ def main() -> None:
         print("-" * 65)
         print("REFUSAL & CITATION METRICS:")
         print(f"  Correct Refusal Rate:  {metrics.correct_refusal_rate * 100:.1f}%")
+        print(
+            "  Correctly Refused OOS: "
+            f"{metrics.correctly_refused_out_of_scope_count}/{metrics.out_of_scope_count}"
+        )
+        print(
+            "  Incorrectly Refused:  "
+            f"{metrics.incorrectly_refused_in_scope_count}/{metrics.in_scope_count}"
+        )
+        print(
+            "  Incorrect OOS Answers: "
+            f"{metrics.incorrectly_answered_out_of_scope_count}/{metrics.out_of_scope_count}"
+        )
         print(f"  False Refusal Rate:    {metrics.false_refusal_rate * 100:.1f}%")
         print(f"  Out-of-Scope Answered: {metrics.out_of_scope_answer_rate * 100:.1f}%")
         print(f"  Citation Precision:    {metrics.citation_precision * 100:.1f}%")
+        print(f"  Citation Coverage:     {metrics.citation_coverage * 100:.1f}%")
+        print(f"  Answer Correctness:    {metrics.answer_correctness_rate * 100:.1f}% (expected-fact overlap heuristic)")
         print(f"  Fact Correctness Rate: {metrics.fact_correctness_rate * 100:.1f}%")
 
     if metrics.failures:
         print("-" * 65)
         print(f"FAILURES DETECTED: {len(metrics.failures)}")
-        for fail in metrics.failures[:5]:
+        for fail in metrics.failures:
             print(f"  - [{fail.get('type')}] Q: {fail.get('question')}")
     print("=" * 65 + "\n")
 

@@ -3,6 +3,7 @@
 import json
 import logging
 from pathlib import Path
+import time
 from typing import List, Optional
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -141,8 +142,23 @@ class GroqGenerator:
             HumanMessage(content=user_prompt),
         ]
 
+        generation_started = time.perf_counter()
+        succeeded = False
         try:
-            return self._call_groq_with_retry(messages)
+            answer = self._call_groq_with_retry(messages)
+            succeeded = True
+            return answer
         except Exception as e:
             logger.error(f"Exhausted retries calling Groq: {e}")
             raise LLMError(f"Groq service unavailable: {e}") from e
+        finally:
+            logger.info(
+                "Groq generation completed",
+                extra={
+                    "groq_generation_duration_ms": round(
+                        (time.perf_counter() - generation_started) * 1000, 2
+                    ),
+                    "groq_model": self.settings.llm_model,
+                    "succeeded": succeeded,
+                },
+            )

@@ -523,16 +523,36 @@ class PineconeVectorStore:
     ) -> list[tuple[Document, float]]:
         if k <= 0:
             return []
+        embedding_started = time.perf_counter()
         try:
             query_vector = self.embedding_service.embed_query(query)
         except EmbeddingError as exc:
+            logger.error(
+                "Failed to embed Pinecone query",
+                extra={
+                    "embedding_duration_ms": round(
+                        (time.perf_counter() - embedding_started) * 1000, 2
+                    ),
+                    "embedding_model": self.settings.google_embedding_model,
+                },
+            )
             raise StoreError("Failed to create a query embedding") from exc
+        embedding_duration_ms = round((time.perf_counter() - embedding_started) * 1000, 2)
         if len(query_vector) != self.settings.google_embedding_dimension:
             raise StoreError(
                 f"Query embedding dimension mismatch: expected "
                 f"{self.settings.google_embedding_dimension}, received {len(query_vector)}"
             )
+        logger.info(
+            "Pinecone query embedding created",
+            extra={
+                "embedding_duration_ms": embedding_duration_ms,
+                "embedding_model": self.settings.google_embedding_model,
+                "embedding_dimension": len(query_vector),
+            },
+        )
 
+        search_started = time.perf_counter()
         try:
             response = self._ensure_index().documents.search(
                 namespace=self.settings.pinecone_namespace,
@@ -548,6 +568,17 @@ class PineconeVectorStore:
                 filter=metadata_filter,
             )
         except Exception as exc:
+            logger.error(
+                "Pinecone similarity search failed",
+                exc_info=(type(exc), exc, exc.__traceback__),
+                extra={
+                    "pinecone_search_duration_ms": round(
+                        (time.perf_counter() - search_started) * 1000, 2
+                    ),
+                    "pinecone_index": self.settings.pinecone_index_name,
+                    "pinecone_namespace": self.settings.pinecone_namespace,
+                },
+            )
             raise StoreError(
                 f"Pinecone similarity search failed ({type(exc).__name__})"
             ) from exc
@@ -564,8 +595,8 @@ class PineconeVectorStore:
             metadata = {
                 "chunk_id": field("id", field("_id", "")),
                 "url": field("source_url", ""),
-                "title": field("title", "Kubernetes Documentation"),
-                "section": field("section", "General"),
+                "title": field("title", ""),
+                "section": field("section", ""),
                 "heading_id": field("heading_id", ""),
                 "anchor_url": field("anchor_url", ""),
                 "content_hash": field("content_hash", ""),
@@ -578,6 +609,18 @@ class PineconeVectorStore:
                     float(field("score", field("_score", 0.0))),
                 )
             )
+        logger.info(
+            "Pinecone similarity search completed",
+            extra={
+                "pinecone_search_duration_ms": round(
+                    (time.perf_counter() - search_started) * 1000, 2
+                ),
+                "pinecone_index": self.settings.pinecone_index_name,
+                "pinecone_namespace": self.settings.pinecone_namespace,
+                "requested_top_k": k,
+                "returned_results": len(results),
+            },
+        )
         return results
 
     def close(self) -> None:

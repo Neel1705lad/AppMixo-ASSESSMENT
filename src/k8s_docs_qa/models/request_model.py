@@ -14,6 +14,7 @@ class AskRequest(BaseModel):
         default=5,
         ge=1,
         le=10,
+        strict=True,
         description="Number of document excerpts to retrieve (1 to 10)",
     )
 
@@ -25,4 +26,4 @@ class AskRequest(BaseModel):
             raise ValueError("Question must be at least 3 characters long after stripping whitespace.")
         if len(stripped) > 1000:
             raise ValueError("Question must not exceed 1000 characters.")
-        return stripped
+        return value

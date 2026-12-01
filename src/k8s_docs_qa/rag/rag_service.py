@@ -5,9 +5,10 @@ from typing import Dict, List, Optional, Set, Tuple
 
 from k8s_docs_qa.core.config import Settings, get_settings
 from k8s_docs_qa.core.exceptions import IndexEmptyError
-from k8s_docs_qa.models.response_model import AskResponse, SourceReference
+from k8s_docs_qa.models.response_model import AskResponse, SourceResponse
 from k8s_docs_qa.rag.generator import GroqGenerator
 from k8s_docs_qa.rag.retriever import DocumentRetriever, NumberedExcerpt
+from k8s_docs_qa.utils.url_utils import normalize_url
 
 logger = logging.getLogger(__name__)
 
@@ -69,20 +70,43 @@ class RAGService:
                 question=question,
                 refused=True,
                 answer=None,
-                refusal_reason="not_answerable_from_docs",
+                refusal_reason="no_relevant_content",
                 sources=[],
             )
 
         # Step 6: Validate used excerpt indices
         valid_indices: Dict[int, NumberedExcerpt] = {exc.index: exc for exc in excerpts}
-        cited_indices = llm_answer.used
+        cited_indices = list(dict.fromkeys(llm_answer.used))
 
-        # Check for invalid excerpt IDs
         invalid_ids = [idx for idx in cited_indices if idx not in valid_indices]
         if invalid_ids or not cited_indices:
-            # If cited indices are completely invalid or missing supporting evidence
-            if not cited_indices or (invalid_ids and len(invalid_ids) == len(cited_indices)):
-                logger.warning(f"Invalid supporting evidence cited by LLM: {cited_indices}")
+            logger.warning("Invalid supporting evidence cited by LLM: %s", cited_indices)
+            return AskResponse(
+                question=question,
+                refused=True,
+                answer=None,
+                refusal_reason="invalid_supporting_evidence",
+                sources=[],
+            )
+
+        # Step 7: Build verified sources strictly from retrieved metadata
+        sources: List[SourceResponse] = []
+        seen_sources: Set[Tuple[str, str]] = set()
+
+        for idx in cited_indices:
+            exc = valid_indices[idx]
+            meta = exc.document.metadata
+            url = str(meta.get("url") or "").strip()
+            title = str(meta.get("title") or "").strip()
+            section = str(meta.get("section") or "").strip()
+            anchor_url = str(meta.get("anchor_url") or "").strip()
+            normalized_url = normalize_url(url)
+
+            if not normalized_url or not title or not section or not anchor_url:
+                logger.warning(
+                    "Retrieved excerpt %s is missing source metadata",
+                    meta.get("chunk_id", idx),
+                )
                 return AskResponse(
                     question=question,
                     refused=True,
@@ -90,33 +114,14 @@ class RAGService:
                     refusal_reason="invalid_supporting_evidence",
                     sources=[],
                 )
-            # Filter out invalid indices and keep surviving valid ones
-            cited_indices = [idx for idx in cited_indices if idx in valid_indices]
 
-        # Step 7: Build verified sources strictly from retrieved metadata
-        sources: List[SourceReference] = []
-        seen_sources: Set[Tuple[str, str]] = set()
-
-        for idx in cited_indices:
-            exc = valid_indices[idx]
-            meta = exc.document.metadata
-            url = meta.get("url", "")
-            title = meta.get("title", "Kubernetes Documentation")
-            section = meta.get("section", "General")
-            heading_id = meta.get("heading_id", "")
-
-            # Deduplicate by (url, section)
-            source_key = (url, section)
+            source_key = (normalized_url, section)
             if source_key in seen_sources:
                 continue
             seen_sources.add(source_key)
 
-            # Build deep anchor link
-            clean_url = url.rstrip("/") + "/"
-            anchor_url = f"{clean_url}#{heading_id}" if heading_id and heading_id != "overview" else clean_url
-
             sources.append(
-                SourceReference(
+                SourceResponse(
                     url=url,
                     title=title,
                     section=section,

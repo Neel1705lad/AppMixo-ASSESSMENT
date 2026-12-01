@@ -1,10 +1,8 @@
 """Unit tests for Scraper caching, robots.txt compliance, and error resilience."""
 
 from unittest.mock import MagicMock, patch
-import pytest
-import requests
 
-from k8s_docs_qa.ingestion.scraper import PageMetadata, Scraper
+from k8s_docs_qa.ingestion.scraper import PageMetadata, ScrapeReport, Scraper
 
 
 def test_scraper_cache_hit_avoids_network(test_settings):
@@ -46,6 +44,19 @@ def test_scraper_respects_robots_disallow(test_settings):
     with patch.object(scraper, "_check_robots_permission", return_value=False):
         result = scraper.scrape_url(url)
         assert result is None
+
+
+def test_scraper_fails_closed_after_robots_fetch_error(test_settings):
+    scraper = Scraper(test_settings)
+    report = ScrapeReport()
+    robots_response = MagicMock(status_code=503)
+
+    with patch.object(scraper.session, "get", return_value=robots_response) as mock_get:
+        assert not scraper._check_robots_permission("https://example.com/first/", report)
+        assert not scraper._check_robots_permission("https://example.com/second/", report)
+
+    assert mock_get.call_count == 1
+    assert report.robots_checks == 1
 
 
 def test_scraper_conditional_refresh_304(test_settings):

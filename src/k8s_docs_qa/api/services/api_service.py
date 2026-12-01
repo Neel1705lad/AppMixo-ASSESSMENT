@@ -28,11 +28,13 @@ class APIService:
 
     async def ask(self, payload: AskRequest) -> AskResponse:
         """Run question answering asynchronously without blocking the event loop."""
-        return await asyncio.to_thread(
+        response = await asyncio.to_thread(
             self.rag_service.answer_question,
-            question=payload.question,
+            question=payload.question.strip(),
             top_k=payload.top_k,
         )
+        response.question = payload.question
+        return response
 
     def check_liveness(self) -> HealthResponse:
         """Simple liveness check confirming the application process is running."""

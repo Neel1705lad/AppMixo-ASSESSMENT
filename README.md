@@ -1,8 +1,12 @@
 # Kubernetes Documentation RAG Application
 
-An enterprise-grade, strictly grounded Retrieval-Augmented Generation (RAG) service answering Kubernetes inquiries strictly from official documentation without hallucination.
+A documentation-grounded Retrieval-Augmented Generation (RAG) service for the fixed Kubernetes
+documentation pages in `urls.txt`. The API can refuse when the retrieved content does not support
+an answer; prompt instructions and citations reduce hallucination risk but cannot guarantee that an
+LLM will never produce an unsupported statement.
 
-Built with **FastAPI**, **LangChain Google Gemini Embedding 2**, **Pinecone**, and **LangChain Groq (Qwen3-32B)**.
+Built with **FastAPI**, **LangChain Google Gemini Embedding 2**, **Pinecone**, and **LangChain Groq**
+using the configured model `qwen/qwen3.8-27b`.
 
 ---
 
@@ -10,13 +14,13 @@ Built with **FastAPI**, **LangChain Google Gemini Embedding 2**, **Pinecone**, a
 
 Large Language Models (LLMs) often hallucinate or cite outdated API specs when asked technical infrastructure questions. In production Kubernetes environments, incorrect manifests or hallucinated flags cause deployment outages.
 
-This project implements a production-ready, structure-aware RAG pipeline that:
+This assessment project implements a structure-aware RAG pipeline that:
 1. Scrapes and cleans official Kubernetes documentation URLs while respecting robots.txt, rate limits, and broken/duplicate links.
 2. Preserves complex code examples, indentation, headings, tables, and callouts.
 3. Chunks documentation without crossing section boundaries and stores atomic code blocks.
-4. Generates 3072-dimensional embeddings with Gemini Embedding 2 and stores deterministic chunk IDs in Pinecone.
+4. Generates 3072-dimensional embeddings with Gemini Embedding 2 and stores deterministic chunk IDs in the configured Pinecone index and namespace.
 5. Employs Groq LLM inference under strict grounding prompts, refusing unsupported queries and building citations strictly from verified retrieval metadata.
-6. Exposes a robust FastAPI HTTP interface conforming to a strict error contract.
+6. Exposes a FastAPI HTTP interface with consistent answer, refusal, and error response schemas.
 
 ---
 
@@ -36,10 +40,10 @@ flowchart TD
 
     subgraph Runtime Q&A Pipeline
         Client([User / Client]) --> API[FastAPI POST /ask]
-        API --> Middleware[RequestId & Latency Middleware]
+        API -->         Middleware[Request ID & Total Latency]
         Middleware --> Ret[DocumentRetriever + MIN_SCORE Threshold]
         Ret --> DB
-        Ret -->|Numbered Excerpts| Gen[GroqGenerator ChatGroq qwen3-32b]
+        Ret -->|Numbered Excerpts| Gen[GroqGenerator ChatGroq configured Qwen model]
         Gen --> Val[Strict Evidence & Citation Validator]
         Val -->|Grounded Answer or Clean Refusal| API
     end
@@ -131,7 +135,8 @@ AppMixo-ASSESSMENT/
 │   │   ├── test_vectorstore.py
 │   │   ├── test_retriever.py
 │   │   ├── test_generator.py
-│   │   └── test_rag_service.py
+│   │   ├── test_rag_service.py
+│   │   └── test_evaluate.py
 │   ├── integration/
 │   │   ├── test_ingestion_pipeline.py
 │   │   └── test_api_integration.py
@@ -171,7 +176,7 @@ AppMixo-ASSESSMENT/
 
 | Component | Choice | Reason for Selection | Trade-Off / Alternative Considered |
 |---|---|---|---|
-| **LLM Provider** | LangChain Groq (`qwen/qwen3.8-27b`) | ChatGroq integration with structured output and temperature 0. | Depends on Groq API key and network access. |
+| **LLM Provider** | LangChain Groq (`qwen/qwen3.8-27b`, from `GROQ_MODEL`) | ChatGroq integration with structured output and temperature 0. | Depends on Groq API key, model availability, and network access. |
 | **Embeddings** | LangChain Google GenAI (`gemini-embedding-2-preview`) | Managed 3072-dimensional embeddings with document titles and separate document/query task types. | Requires a Google AI Studio API key and network access. |
 | **Vector store** | Pinecone serverless | Managed cosine-similarity search with a configured namespace; a local manifest supports incremental, idempotent replacement of page chunks. | Requires a Pinecone API key and a compatible serverless index. |
 | **Framework** | LangChain (`langchain-core`) | Standardized document, vector store, and chat interfaces. | Avoided deprecated legacy chains (`RetrievalQA`) in favor of direct pipeline. |
@@ -200,7 +205,22 @@ python -m venv .venv
 
 ### Step 3: Install Dependencies
 ```powershell
-pip install -r requirements.txt -r requirements-dev.txt
+python -m pip install -e ".[dev]"
+```
+
+### Alternative: Set up with `uv`
+
+Install `uv` if it is not already available, then sync the locked project dependencies and
+development tools. `uv sync` creates the `.venv` environment from `uv.lock`.
+```powershell
+winget install --id astral-sh.uv -e
+uv sync --extra dev
+```
+
+Use `uv run` to run project commands in that environment:
+```powershell
+uv run pytest tests\ -q
+uv run uvicorn main:app --reload
 ```
 
 ### Step 4: Environment Configuration
@@ -222,7 +242,8 @@ the configured embedding dimension and cosine metric; the application does not d
 ## 6. Execution Instructions
 
 ### A. Scraping Documentation
-Downloads and caches the 13 Kubernetes documentation URLs from `urls.txt`:
+Reads the 13 input lines in `urls.txt` (12 unique normalized URLs: 11 cached successful pages and
+one intentionally broken 404 in the current local cache):
 ```powershell
 python scripts/scrape.py
 ```
@@ -235,11 +256,35 @@ python scripts/scrape.py
 python scripts/scrape.py --refresh
 ```
 
+Raw HTML and its metadata are cached under `data/raw/` as `<sha1>.html` and `<sha1>.meta.json`.
+Parsed structured JSON is written under `data/parsed/` by indexing. These generated files are local
+and git-ignored; they are not shipped in the repository.
+
+To try a different page, first confirm you are allowed to fetch it and that its site's `robots.txt`
+permits this user agent. Add the URL as a new line in `urls.txt`, then run:
+
+```powershell
+python scripts/scrape.py
+python scripts/index.py
+python -m k8s_docs_qa.cli inspect "https://example.com/docs/page/"
+```
+
+`inspect` displays the parsed title, sections, lists, tables, notes, and code-block previews. The
+full structured output is in the matching `data/parsed/<sha1>.json`; raw fetched HTML is in
+`data/raw/<sha1>.html`. The parser is tuned for Kubernetes documentation and has generic `main`,
+`article`, and `body` fallbacks, so unrelated sites may need parser-specific selectors and a manual
+content-quality check. Only add trusted pages: any successfully parsed URL in `urls.txt` becomes
+eligible for retrieval.
+
 ### B. Indexing Chunks into Pinecone
 Parses HTML, applies structure-aware chunking, generates embeddings, and persists chunks:
 ```powershell
 python scripts/index.py
 ```
+
+The index uses the configured Pinecone index and namespace, Gemini Embedding 2 with 3072 dimensions,
+and cosine similarity. Do not change the dimension or metric on an existing Pinecone index. The
+manifest records per-page fingerprints locally; it does not replace Pinecone as the vector store.
 *Run again to observe idempotent indexing (0 duplicate chunks created):*
 ```powershell
 python scripts/index.py
@@ -278,11 +323,15 @@ Navigate to Swagger UI in your browser:
       "title": "Pods",
       "section": "Pods > What is a Pod?",
       "anchor_url": "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/#what-is-a-pod",
-      "score": 0.8924
+      "score": 0.78
     }
   ]
 }
 ```
+
+The sample score is illustrative (the value above is from the requested response example), not a
+measured result for the current Pinecone index. At runtime, `score` is passed through from Pinecone's
+cosine-similarity result. It is a retrieval similarity score, **not an answer-confidence probability**.
 
 ### Refused Unsupported Question (`POST /ask`)
 **Request:**
@@ -303,11 +352,78 @@ Navigate to Swagger UI in your browser:
 }
 ```
 
+### Error responses
+
+The endpoint documents and returns these error contracts:
+
+| HTTP | Code | Meaning |
+|---|---|---|
+| 422 | `INVALID_INPUT` | The question or `top_k` failed validation. |
+| 500 | `INTERNAL_SERVER_ERROR` | Unexpected server failure; internal details are logged, not returned. |
+| 502 | `LLM_GENERATION_FAILED` | Groq could not generate a structured answer. |
+| 503 | `VECTOR_DATABASE_UNAVAILABLE` | Pinecone is unavailable, the index is uninitialized, or the namespace has no vectors. |
+
+Error responses contain an `error` object with `code`, `message`, `request_id`, and nullable
+`details`. The same request ID is returned in `X-Request-ID`; `X-Process-Time-Ms` reports total
+request time. An empty index is an operational 503, not a successful out-of-scope refusal.
+
+Pinecone, Groq, and unexpected errors return safe public messages and `details: null`; exception
+details are logged server-side. Invalid request details include validation messages without echoing
+the submitted question value. Leading/trailing whitespace is removed before retrieval; the
+successful/refused response echoes the original submitted question.
+
+Examples (the request IDs below are illustrative):
+
+```json
+{
+  "error": {
+    "code": "INVALID_INPUT",
+    "message": "Invalid question or top_k parameter.",
+    "request_id": "d451ef37-ef3c-4dbc-9f8c-bb273847d314",
+    "details": "Question must be at least 3 characters long after stripping whitespace."
+  }
+}
+```
+
+```json
+{
+  "error": {
+    "code": "VECTOR_DATABASE_UNAVAILABLE",
+    "message": "Pinecone is unavailable or the index is not initialized.",
+    "request_id": "d451ef37-ef3c-4dbc-9f8c-bb273847d314",
+    "details": null
+  }
+}
+```
+
+```json
+{
+  "error": {
+    "code": "LLM_GENERATION_FAILED",
+    "message": "Unable to generate an answer from the language model.",
+    "request_id": "d451ef37-ef3c-4dbc-9f8c-bb273847d314",
+    "details": null
+  }
+}
+```
+
+```json
+{
+  "error": {
+    "code": "INTERNAL_SERVER_ERROR",
+    "message": "An unexpected internal error occurred.",
+    "request_id": "d451ef37-ef3c-4dbc-9f8c-bb273847d314",
+    "details": null
+  }
+}
+```
+
 ---
 
 ## 8. Evaluation Framework
 
-Run the benchmark evaluation across all 32 ground-truth questions in `eval/questions.jsonl`:
+The labeled dataset contains 32 questions (22 in-scope, 10 out-of-scope). Run retrieval-only
+evaluation or the end-to-end evaluation:
 
 ```powershell
 # Retrieval evaluation
@@ -320,14 +436,22 @@ python scripts/evaluate.py --end-to-end
 python scripts/evaluate.py --sweep
 ```
 
-### Actual Benchmark Results
-Results from an earlier local-embedding configuration are not comparable to the current Gemini/Pinecone
-configuration. Re-run the evaluation against the current index before reporting metrics:
+The script reports Hit@K, MRR, section hits, retrieval accuracy (Hit@5), answer correctness
+(a documented expected-fact token-overlap heuristic), citation precision/coverage, refusal counts,
+and all failure cases. End-to-end evaluation calls the configured embedding service and Groq through
+the configured Pinecone index and may incur provider usage.
+
+### Results status
+
+No live evaluation result is claimed here. Previously recorded values came from a different local
+embedding/vector-store setup and do not represent the current Gemini/Pinecone configuration. Run the
+following only after the current Pinecone namespace has been indexed and credentials are configured:
+
 ```powershell
 python scripts/evaluate.py --end-to-end
 ```
-This requires a populated Pinecone namespace and valid Google and Groq credentials. The script prints
-retrieval metrics, refusal results, and individual failures.
+The evaluation script prints all failures; do not treat the heuristic answer-correctness score as a
+human or model-judged factuality assessment.
 
 ---
 
@@ -361,13 +485,14 @@ docker run -p 8000:8000 `
 ---
 
 ## 11. Known Limitations & Future Improvements
-1. **Scope:** Limited to the 12 active Kubernetes URLs specified in the assessment. Expanding to the full documentation requires distributed crawling.
+1. **Scope:** The input contains 12 unique normalized URLs, including one known broken URL; the current local cache contains 11 successful pages. Expand `urls.txt` deliberately and inspect parsed output before indexing.
 2. **Hybrid Search:** Currently relies on dense Gemini embeddings. Adding sparse keyword retrieval would enhance exact-match recall for command flags.
 3. **Re-ranking:** Introducing a cross-encoder re-ranker (e.g. `bge-reranker-base`) would further improve top-1 excerpt precision.
+4. **Readiness:** This is an assessment/development service, not a production certification. Live Pinecone/Groq behavior and quality metrics must be validated in the deployment environment; configure authentication, monitoring, rate limits, and operational alerting before public deployment.
 
 ---
 
 ## 12. Troubleshooting & FAQ
-- **422 Unprocessable Entity:** Question must be at least 3 characters and top_k between 1 and 10.
-- **503 Index Empty:** Run `python scripts/index.py` before querying `/ask`.
-- **502 LLM Unavailable:** Check `GROQ_API_KEY` in your `.env` file and verify internet access to Groq's API.
+- **422 `INVALID_INPUT`:** The question must be 3–1000 characters after trimming; `top_k` must be an integer from 1 to 10.
+- **503 `VECTOR_DATABASE_UNAVAILABLE`:** Check Pinecone credentials/index/namespace. If the namespace is empty, run `python scripts/index.py`.
+- **502 `LLM_GENERATION_FAILED`:** Check the configured `GROQ_MODEL`, `GROQ_API_KEY`, and network access to Groq.

@@ -53,7 +53,7 @@ def test_rag_service_llm_unanswerable_refusal(test_settings, fake_vector_store):
 
     resp = rag_service.answer_question("Explain RBAC configuration.")
     assert resp.refused is True
-    assert resp.refusal_reason == "not_answerable_from_docs"
+    assert resp.refusal_reason == "no_relevant_content"
 
 
 def test_rag_service_invalid_excerpt_ids_refusal(test_settings, fake_vector_store):
@@ -111,3 +111,85 @@ def test_rag_service_builds_sources_strictly_from_metadata(test_settings, fake_v
     assert src.url == "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/"
     assert src.title == "Pods"
     assert src.section == "Pods > Overview"
+
+
+def test_rag_service_deduplicates_same_page_and_section(test_settings, fake_vector_store):
+    url = "https://v1-33.docs.kubernetes.io/docs/concepts/workloads/pods/"
+    chunks = [
+        Document(
+            page_content="Pods share a network namespace.",
+            metadata={
+                "chunk_id": "pod#0000",
+                "url": url,
+                "title": "Pods",
+                "section": "Pods > Networking",
+                "heading_id": "networking",
+            },
+        ),
+        Document(
+            page_content="Pods share storage volumes.",
+            metadata={
+                "chunk_id": "pod#0001",
+                "url": url,
+                "title": "Pods",
+                "section": "Pods > Networking",
+                "heading_id": "networking",
+            },
+        ),
+    ]
+    fake_vector_store.upsert_page_chunks("pod", url, chunks, "fp")
+    retriever = DocumentRetriever(vector_store=fake_vector_store, settings=test_settings)
+    retriever.settings.min_score = 0.0
+    generator = GroqGenerator(
+        settings=test_settings,
+        llm=FakeStructuredGroqLLM(
+            canned_answer=LLMAnswer(
+                answerable=True,
+                answer="Pods share networking and storage.",
+                used=[1, 2],
+            )
+        ),
+    )
+    service = RAGService(settings=test_settings, retriever=retriever, generator=generator)
+
+    response = service.answer_question("What do Pods share?")
+
+    assert response.refused is False
+    assert len(response.sources) == 1
+    assert response.sources[0].url == url
+    assert response.sources[0].score >= 0.0
+
+
+def test_rag_service_refuses_when_cited_chunk_has_incomplete_source_metadata(
+    test_settings,
+    fake_vector_store,
+):
+    chunk = Document(
+        page_content="Pods share storage.",
+        metadata={"chunk_id": "pod#0000", "url": "https://example.com/pods"},
+    )
+    fake_vector_store.upsert_page_chunks(
+        "pod",
+        "https://example.com/pods",
+        [chunk],
+        "fp",
+    )
+    retriever = DocumentRetriever(vector_store=fake_vector_store, settings=test_settings)
+    retriever.settings.min_score = 0.0
+    generator = GroqGenerator(
+        settings=test_settings,
+        llm=FakeStructuredGroqLLM(
+            canned_answer=LLMAnswer(
+                answerable=True,
+                answer="Pods share storage.",
+                used=[1],
+            )
+        ),
+    )
+    service = RAGService(settings=test_settings, retriever=retriever, generator=generator)
+
+    response = service.answer_question("What do Pods share?")
+
+    assert response.refused is True
+    assert response.refusal_reason == "invalid_supporting_evidence"
+    assert response.sources == []
